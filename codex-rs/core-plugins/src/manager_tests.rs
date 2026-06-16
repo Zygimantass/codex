@@ -74,6 +74,42 @@ fn plugins_manager_tracks_auth_mode() {
     assert_eq!(manager_with_auth.auth_mode(), Some(AuthMode::Chatgpt));
 }
 
+#[tokio::test]
+async fn startup_curated_sync_not_needed_without_configured_curated_plugins() {
+    let codex_home = TempDir::new().unwrap();
+    write_file(
+        &codex_home.path().join(CONFIG_TOML_FILE),
+        r#"[features]
+plugins = true
+
+[plugins."sample@debug"]
+enabled = true
+"#,
+    );
+
+    let config = load_config(codex_home.path(), codex_home.path()).await;
+
+    assert!(!has_configured_openai_curated_plugins(&config));
+}
+
+#[tokio::test]
+async fn startup_curated_sync_needed_for_configured_curated_plugins() {
+    let codex_home = TempDir::new().unwrap();
+    write_file(
+        &codex_home.path().join(CONFIG_TOML_FILE),
+        r#"[features]
+plugins = true
+
+[plugins."sample@openai-curated"]
+enabled = true
+"#,
+    );
+
+    let config = load_config(codex_home.path(), codex_home.path()).await;
+
+    assert!(has_configured_openai_curated_plugins(&config));
+}
+
 fn write_auth_projection_plugin(codex_home: &Path, name: &str, include_app: bool) {
     let plugin_root = codex_home
         .join("plugins/cache")

@@ -8,6 +8,10 @@ use toml::Value as TomlValue;
 
 use super::stack::RequirementsCompositionError;
 
+pub(super) trait RemoteSandboxHostName {
+    fn get(&self) -> Option<&str>;
+}
+
 #[derive(Clone, Debug)]
 pub struct RequirementsLayerEntry {
     pub(super) source: RequirementSource,
@@ -54,7 +58,7 @@ pub(super) struct ComposableRequirementsLayer {
 impl ComposableRequirementsLayer {
     pub(super) fn from_entry(
         layer: RequirementsLayerEntry,
-        hostname: Option<&str>,
+        remote_sandbox_host_name: &dyn RemoteSandboxHostName,
     ) -> Result<Self, RequirementsCompositionError> {
         let RequirementsLayerEntry {
             source,
@@ -70,6 +74,10 @@ impl ComposableRequirementsLayer {
             (regular_toml, requirements)
         };
 
+        let hostname = requirements
+            .remote_sandbox_config
+            .as_ref()
+            .and_then(|_| remote_sandbox_host_name.get());
         requirements.apply_remote_sandbox_config(hostname);
         materialize_remote_sandbox_config(&mut regular_toml, &requirements)?;
         strip_special_fields(&mut regular_toml);

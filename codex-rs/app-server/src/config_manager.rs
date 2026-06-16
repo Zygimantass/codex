@@ -148,6 +148,20 @@ impl ConfigManager {
         .await
     }
 
+    pub(crate) async fn load_latest_config_without_thread_config(
+        &self,
+        fallback_cwd: Option<PathBuf>,
+    ) -> std::io::Result<Config> {
+        self.load_with_cli_overrides_using_thread_config_loader(
+            &self.current_cli_overrides(),
+            /*request_overrides*/ None,
+            ConfigOverrides::default(),
+            fallback_cwd,
+            Arc::new(codex_config::NoopThreadConfigLoader),
+        )
+        .await
+    }
+
     pub(crate) async fn load_latest_config_for_thread(
         &self,
         thread_config: &Config,
@@ -218,8 +232,27 @@ impl ConfigManager {
         &self,
         cli_overrides: &[(String, TomlValue)],
         request_overrides: Option<HashMap<String, serde_json::Value>>,
+        typesafe_overrides: ConfigOverrides,
+        fallback_cwd: Option<PathBuf>,
+    ) -> std::io::Result<Config> {
+        let thread_config_loader = self.current_thread_config_loader();
+        self.load_with_cli_overrides_using_thread_config_loader(
+            cli_overrides,
+            request_overrides,
+            typesafe_overrides,
+            fallback_cwd,
+            thread_config_loader,
+        )
+        .await
+    }
+
+    async fn load_with_cli_overrides_using_thread_config_loader(
+        &self,
+        cli_overrides: &[(String, TomlValue)],
+        request_overrides: Option<HashMap<String, serde_json::Value>>,
         mut typesafe_overrides: ConfigOverrides,
         fallback_cwd: Option<PathBuf>,
+        thread_config_loader: Arc<dyn ThreadConfigLoader>,
     ) -> std::io::Result<Config> {
         let mut request_overrides = request_overrides.unwrap_or_default();
         if let Some(value) = request_overrides.remove("bypass_hook_trust") {
@@ -248,7 +281,7 @@ impl ConfigManager {
             .harness_overrides(typesafe_overrides)
             .fallback_cwd(fallback_cwd)
             .cloud_config_bundle(self.current_cloud_config_bundle())
-            .thread_config_loader(self.current_thread_config_loader())
+            .thread_config_loader(thread_config_loader)
             .build()
             .await?;
         self.apply_runtime_feature_enablement(&mut config);
@@ -367,5 +400,61 @@ pub(crate) fn apply_runtime_feature_enablement(
                 "failed to apply runtime feature enablement"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use codex_config::ThreadConfigContext;
+    use codex_config::ThreadConfigSource;
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::Ordering;
+
+    #[derive(Debug)]
+    struct CountingThreadConfigLoader {
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl ThreadConfigLoader for CountingThreadConfigLoader {
+        fn load(
+            &self,
+            _context: ThreadConfigContext,
+        ) -> codex_config::ThreadConfigLoaderFuture<'_, Vec<ThreadConfigSource>> {
+            let calls = Arc::clone(&self.calls);
+            Box::pin(async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(Vec::new())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_config_load_skips_thread_config_loader() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let config_manager = ConfigManager::new(
+            tmp.path().to_path_buf(),
+            Vec::new(),
+            LoaderOverrides::without_managed_config_for_tests(),
+            /*strict_config*/ false,
+            CloudConfigBundleLoader::default(),
+            Arg0DispatchPaths::default(),
+            Arc::new(CountingThreadConfigLoader {
+                calls: Arc::clone(&calls),
+            }),
+        );
+
+        config_manager
+            .load_latest_config_without_thread_config(/*fallback_cwd*/ None)
+            .await
+            .expect("startup config should load");
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        config_manager
+            .load_latest_config(/*fallback_cwd*/ None)
+            .await
+            .expect("ordinary config should load");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }

@@ -473,7 +473,7 @@ pub async fn run_main_with_transport_options(
         Arc::new(NoopThreadConfigLoader),
     );
     match config_manager
-        .load_latest_config(/*fallback_cwd*/ None)
+        .load_latest_config_without_thread_config(/*fallback_cwd*/ None)
         .await
     {
         Ok(config) => {
@@ -494,7 +494,7 @@ pub async fn run_main_with_transport_options(
     };
     let mut config_warnings = Vec::new();
     let (mut config, should_run_personality_migration) = match config_manager
-        .load_latest_config(/*fallback_cwd*/ None)
+        .load_latest_config_without_thread_config(/*fallback_cwd*/ None)
         .await
     {
         Ok(config) => (config, true),

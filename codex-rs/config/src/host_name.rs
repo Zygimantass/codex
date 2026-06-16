@@ -9,14 +9,24 @@ use winapi_util::sysinfo::ComputerNameKind;
 use winapi_util::sysinfo::get_computer_name;
 
 static HOST_NAME: LazyLock<Option<String>> = LazyLock::new(compute_host_name);
+static REMOTE_SANDBOX_HOST_NAME: LazyLock<Option<String>> =
+    LazyLock::new(compute_remote_sandbox_host_name);
 
 pub fn host_name() -> Option<String> {
     HOST_NAME.clone()
 }
 
+pub fn remote_sandbox_host_name() -> Option<String> {
+    REMOTE_SANDBOX_HOST_NAME.clone()
+}
+
 fn compute_host_name() -> Option<String> {
     let kernel_hostname = gethostname::gethostname();
-    let kernel_hostname = normalize_host_name(&kernel_hostname.to_string_lossy())?;
+    normalize_host_name(&kernel_hostname.to_string_lossy())
+}
+
+fn compute_remote_sandbox_host_name() -> Option<String> {
+    let kernel_hostname = host_name()?;
 
     // Remote sandbox requirements are meant to target remote hosts by DNS name,
     // so prefer the canonical FQDN when the local resolver can provide one.
@@ -72,7 +82,32 @@ fn normalize_fqdn_candidate(hostname: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::normalize_fqdn_candidate;
+    use super::normalize_host_name;
     use pretty_assertions::assert_eq;
+
+    #[test]
+    fn normalize_host_name_accepts_dns_qualified_name() {
+        assert_eq!(
+            normalize_host_name("runner-01.ci.example.com"),
+            Some("runner-01.ci.example.com".to_string())
+        );
+    }
+
+    #[test]
+    fn normalize_host_name_accepts_short_name() {
+        assert_eq!(
+            normalize_host_name("runner-01"),
+            Some("runner-01".to_string())
+        );
+    }
+
+    #[test]
+    fn normalize_host_name_trims_trailing_dot_and_normalizes_case() {
+        assert_eq!(
+            normalize_host_name("RUNNER-01.CI.EXAMPLE.COM."),
+            Some("runner-01.ci.example.com".to_string())
+        );
+    }
 
     #[test]
     fn normalize_fqdn_candidate_accepts_dns_qualified_name() {
