@@ -1365,7 +1365,9 @@ impl PluginsManager {
         on_effective_plugins_changed: Option<Arc<dyn Fn() + Send + Sync + 'static>>,
     ) {
         if config.plugins_enabled {
-            self.start_curated_repo_sync();
+            if has_configured_openai_curated_plugins(config) {
+                self.start_curated_repo_sync();
+            }
             let should_spawn_marketplace_auto_upgrade = {
                 let mut state = match self.configured_marketplace_upgrade_state.write() {
                     Ok(state) => state,
@@ -2022,6 +2024,16 @@ fn configured_plugins_from_user_config_value(
             HashMap::new()
         }
     }
+}
+
+fn has_configured_openai_curated_plugins(config: &PluginsConfigInput) -> bool {
+    configured_plugins_from_stack(&config.config_layer_stack)
+        .keys()
+        .any(|plugin_key| {
+            PluginId::parse(plugin_key).is_ok_and(|plugin_id| {
+                plugin_id.marketplace_name == OPENAI_CURATED_MARKETPLACE_NAME
+            })
+        })
 }
 
 #[cfg(test)]

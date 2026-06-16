@@ -18,6 +18,7 @@ use crate::ConfigRequirementsWithSources;
 use crate::RequirementSource;
 use crate::Sourced;
 use crate::merge::merge_toml_values;
+use std::cell::OnceCell;
 use std::io;
 use thiserror::Error;
 use toml::Value as TomlValue;
@@ -25,6 +26,7 @@ use toml::Value as TomlValue;
 use super::hooks::HookDirectoryField;
 use super::hooks::HookMergeState;
 use super::layer::ComposableRequirementsLayer;
+use super::layer::RemoteSandboxHostName;
 use super::layer::RequirementsLayerEntry;
 use super::permissions::DenyReadMergeState;
 
@@ -57,31 +59,84 @@ impl From<RequirementsCompositionError> for io::Error {
 pub fn compose_requirements(
     layers: impl IntoIterator<Item = RequirementsLayerEntry>,
 ) -> Result<Option<ConfigRequirementsWithSources>, RequirementsCompositionError> {
-    let hostname = crate::host_name();
-    compose_requirements_for_hostname(layers, hostname.as_deref())
+    compose_requirements_with_remote_sandbox_host_name(layers, crate::remote_sandbox_host_name)
 }
 
+#[cfg(test)]
 pub(super) fn compose_requirements_for_hostname(
     layers: impl IntoIterator<Item = RequirementsLayerEntry>,
     hostname: Option<&str>,
 ) -> Result<Option<ConfigRequirementsWithSources>, RequirementsCompositionError> {
-    compose_requirements_for_hostname_and_hook_directory(
+    let hostname = hostname.map(str::to_string);
+    compose_requirements_with_remote_sandbox_host_name_for_hook_directory(
         layers,
-        hostname,
+        move || hostname.clone(),
         HookDirectoryField::current_platform(),
     )
 }
 
+#[cfg(test)]
 pub(super) fn compose_requirements_for_hostname_and_hook_directory(
     layers: impl IntoIterator<Item = RequirementsLayerEntry>,
     hostname: Option<&str>,
     hook_directory_field: HookDirectoryField,
 ) -> Result<Option<ConfigRequirementsWithSources>, RequirementsCompositionError> {
+    let hostname = hostname.map(str::to_string);
+    compose_requirements_with_remote_sandbox_host_name_for_hook_directory(
+        layers,
+        move || hostname.clone(),
+        hook_directory_field,
+    )
+}
+
+pub(super) fn compose_requirements_with_remote_sandbox_host_name(
+    layers: impl IntoIterator<Item = RequirementsLayerEntry>,
+    remote_sandbox_host_name: impl Fn() -> Option<String>,
+) -> Result<Option<ConfigRequirementsWithSources>, RequirementsCompositionError> {
+    compose_requirements_with_remote_sandbox_host_name_for_hook_directory(
+        layers,
+        remote_sandbox_host_name,
+        HookDirectoryField::current_platform(),
+    )
+}
+
+fn compose_requirements_with_remote_sandbox_host_name_for_hook_directory(
+    layers: impl IntoIterator<Item = RequirementsLayerEntry>,
+    remote_sandbox_host_name: impl Fn() -> Option<String>,
+    hook_directory_field: HookDirectoryField,
+) -> Result<Option<ConfigRequirementsWithSources>, RequirementsCompositionError> {
+    let remote_sandbox_host_name = LazyRemoteSandboxHostName::new(remote_sandbox_host_name);
     let mut stack = RequirementsLayerStack::new(hook_directory_field);
     for layer in layers {
-        stack.add_layer(layer, hostname)?;
+        stack.add_layer(layer, &remote_sandbox_host_name)?;
     }
     stack.compose()
+}
+
+struct LazyRemoteSandboxHostName<F> {
+    resolver: F,
+    value: OnceCell<Option<String>>,
+}
+
+impl<F> LazyRemoteSandboxHostName<F>
+where
+    F: Fn() -> Option<String>,
+{
+    fn new(resolver: F) -> Self {
+        Self {
+            resolver,
+            value: OnceCell::new(),
+        }
+    }
+}
+
+impl<F> RemoteSandboxHostName for LazyRemoteSandboxHostName<F>
+where
+    F: Fn() -> Option<String>,
+{
+    fn get(&self) -> Option<&str> {
+        self.value.get_or_init(|| (self.resolver)()).as_deref()
+    }
 }
 
 struct RequirementsLayerStack {
@@ -100,10 +155,12 @@ impl RequirementsLayerStack {
     fn add_layer(
         &mut self,
         layer: RequirementsLayerEntry,
-        hostname: Option<&str>,
+        remote_sandbox_host_name: &dyn RemoteSandboxHostName,
     ) -> Result<(), RequirementsCompositionError> {
-        self.layers
-            .push(ComposableRequirementsLayer::from_entry(layer, hostname)?);
+        self.layers.push(ComposableRequirementsLayer::from_entry(
+            layer,
+            remote_sandbox_host_name,
+        )?);
         Ok(())
     }
 

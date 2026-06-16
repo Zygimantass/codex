@@ -263,6 +263,19 @@ fn skill_message(text: &str) -> ResponseItem {
 }
 
 #[tokio::test]
+async fn startup_prewarm_turn_context_is_marked() {
+    let (session, regular_turn_context) = make_session_and_context().await;
+
+    assert!(!regular_turn_context.startup_prewarm);
+
+    let startup_prewarm_turn_context = session
+        .new_startup_prewarm_turn_with_sub_id("prewarm".to_string())
+        .await;
+
+    assert!(startup_prewarm_turn_context.startup_prewarm);
+}
+
+#[tokio::test]
 async fn regular_turn_emits_turn_started_with_trace_id_without_waiting_for_startup_prewarm() {
     let _trace_test_context = install_test_tracing("codex-core-tests");
     let request_parent = W3cTraceContext {

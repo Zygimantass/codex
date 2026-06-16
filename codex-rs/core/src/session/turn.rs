@@ -1184,7 +1184,7 @@ pub(crate) async fn built_tools(
         .map(|connector_id| connector_id.0)
         .collect::<Vec<_>>();
     let discoverable_tools = async {
-        if apps_enabled && tool_suggest_enabled(turn_context) {
+        if !turn_context.startup_prewarm && apps_enabled && tool_suggest_enabled(turn_context) {
             if let Some(accessible_connectors) = accessible_connectors_with_enabled_state.as_ref() {
                 match connectors::list_tool_suggest_discoverable_tools_with_auth(
                     &turn_context.config,
